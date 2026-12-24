@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" fill="none">
+  <defs>
+    <radialGradient id="avBg" cx="50%" cy="32%" r="78%">
+      <stop offset="0%" stop-color="#3B2F8F"/>
+      <stop offset="55%" stop-color="#1D1B45"/>
+      <stop offset="100%" stop-color="#0E1226"/>
+    </radialGradient>
+    <linearGradient id="avSkin" x1="120" y1="56" x2="120" y2="152" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F8D9C7"/>
+      <stop offset="1" stop-color="#E2B29B"/>
+    </linearGradient>
+    <linearGradient id="avJacket" x1="36" y1="156" x2="204" y2="226" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7C6BFF"/>
+      <stop offset="1" stop-color="#4232B8"/>
+    </linearGradient>
+    <linearGradient id="avHair" x1="78" y1="42" x2="164" y2="112" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#322650"/>
+      <stop offset="1" stop-color="#17122B"/>
+    </linearGradient>
+    <linearGradient id="avShirt" x1="108" y1="146" x2="132" y2="196" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F4F6FF"/>
+      <stop offset="1" stop-color="#C9D2F2"/>
+    </linearGradient>
+  </defs>
+
+  <circle cx="120" cy="120" r="116" fill="url(#avBg)"/>
+  <circle cx="120" cy="120" r="116" stroke="rgba(255,255,255,0.10)" stroke-width="2"/>
+
+  <!-- soft glow behind head -->
+  <ellipse cx="120" cy="102" rx="66" ry="62" fill="#8B5CF6" fill-opacity="0.16"/>
+
+  <!-- shoulders / blazer -->
+  <path d="M28 224 C32 180 68 158 96 150 L144 150 C172 158 208 180 212 224 Z" fill="url(#avJacket)"/>
+  <!-- blazer lapels -->
+  <path d="M96 150 L120 190 L144 150 L132 148 L120 170 L108 148 Z" fill="#5A49E0"/>
+  <!-- shirt -->
+  <path d="M106 148 L120 176 L134 148 L126 146 L120 160 L114 146 Z" fill="url(#avShirt)"/>
+
+  <!-- neck -->
+  <rect x="104" y="128" width="32" height="34" rx="14" fill="#DDAB94"/>
+  <path d="M104 140 Q120 154 136 140 L136 150 Q120 162 104 150 Z" fill="#CF9C86" fill-opacity="0.55"/>
+
+  <!-- head -->
+  <ellipse cx="120" cy="99" rx="43" ry="49" fill="url(#avSkin)"/>
+
+  <!-- hair -->
+  <path d="M75 100 C70 58 94 38 121 38 C150 38 173 58 166 102 C162 84 154 74 143 71 C130 81 104 83 88 76 C82 82 78 90 75 100 Z" fill="url(#avHair)"/>
+  <path d="M88 76 C100 70 112 68 126 70 C118 76 104 80 92 80 Z" fill="#413166" fill-opacity="0.65"/>
+
+  <!-- eyebrows -->
+  <path d="M96 92 Q104 87 113 91" stroke="#2B2140" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+  <path d="M127 91 Q136 87 144 92" stroke="#2B2140" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+
+  <!-- eyes -->
+  <ellipse cx="104" cy="102" rx="4.6" ry="5.2" fill="#1F1630"/>
+  <ellipse cx="136" cy="102" rx="4.6" ry="5.2" fill="#1F1630"/>
+  <circle cx="105.5" cy="100.4" r="1.4" fill="#FFFFFF" fill-opacity="0.85"/>
+  <circle cx="137.5" cy="100.4" r="1.4" fill="#FFFFFF" fill-opacity="0.85"/>
+
+  <!-- cheeks -->
+  <ellipse cx="95" cy="114" rx="8" ry="5" fill="#F09E8C" fill-opacity="0.35"/>
+  <ellipse cx="145" cy="114" rx="8" ry="5" fill="#F09E8C" fill-opacity="0.35"/>
+
+  <!-- nose -->
+  <path d="M120 106 Q117 114 120 116 Q123 114 120 106" stroke="#CF9C86" stroke-width="2" fill="none" stroke-linecap="round"/>
+
+  <!-- smile -->
+  <path d="M107 121 Q120 132 133 121" stroke="#B5675A" stroke-width="3.2" fill="none" stroke-linecap="round"/>
+
+  <!-- headset band -->
+  <path d="M77 100 C72 58 168 58 163 100" stroke="#131A2E" stroke-width="6.5" fill="none" stroke-linecap="round"/>
+  <!-- earcups -->
+  <rect x="67" y="90" width="15" height="28" rx="7.5" fill="#131A2E"/>
+  <rect x="71" y="96" width="7" height="16" rx="3.5" fill="#2A3558"/>
+  <rect x="158" y="90" width="15" height="28" rx="7.5" fill="#131A2E"/>
+  <rect x="162" y="96" width="7" height="16" rx="3.5" fill="#2A3558"/>
+  <!-- mic boom -->
+  <path d="M165 116 C166 136 152 143 138 143" stroke="#131A2E" stroke-width="4.2" fill="none" stroke-linecap="round"/>
+  <circle cx="136" cy="143" r="5.2" fill="#22D3EE"/>
+  <circle cx="136" cy="143" r="2" fill="#E0FBFF"/>
+
+  <!-- AI badge -->
+  <g transform="translate(176 26)">
+    <rect width="44" height="24" rx="12" fill="#0B1020" fill-opacity="0.72" stroke="#22D3EE" stroke-opacity="0.6"/>
+    <circle cx="12" cy="12" r="3" fill="#22D3EE"/>
+    <text x="20" y="16" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#E0FBFF">AI</text>
+  </g>
+</svg>
