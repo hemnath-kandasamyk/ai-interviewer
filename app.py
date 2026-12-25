@@ -8,17 +8,26 @@ Streamlit entry point. Routes the candidate through the four PRD stages:
 """
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import streamlit as st
 
-# Load API keys / configuration from .env before any service reads the environment
+# Load API keys before any service reads the environment.
+# Priority: environment variables (GitHub Codespaces secrets) -> .env -> Streamlit secrets
 try:
-    from pathlib import Path
-
     from dotenv import load_dotenv
 
     load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
 except ImportError:  # pragma: no cover - dependency guard
     pass
+
+for _key in ("BEYOND_API_KEY", "GROQ_API_KEY"):
+    if not os.getenv(_key):
+        try:
+            os.environ[_key] = str(st.secrets[_key])
+        except (KeyError, FileNotFoundError):
+            pass  # key not set: the sidebar shows demo mode / not configured
 
 from components.interview_room import render_interview_room
 from components.result_dashboard import render_result_dashboard
@@ -546,7 +555,7 @@ def render_sidebar() -> None:
               <div class="svc-row"><span>🧠 Groq AI Brain</span>{ai_html}</div>
               <div class="svc-row"><span>🎥 Beyond Avatar</span>{beyond_html}</div>
             </div>
-            <div class="small muted" style="margin-top:8px;line-height:1.55">API keys are read server-side from <code>.env</code> and never exposed to the browser.</div>
+            <div class="small muted" style="margin-top:8px;line-height:1.55">API keys are read server-side from environment variables or secrets and never exposed to the browser.</div>
             """,
             unsafe_allow_html=True,
         )
