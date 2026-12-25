@@ -337,18 +337,37 @@ def _demo_interview_plan(role: str, resume_data: dict[str, Any] | None, num_ques
 # ---------------------------------------------------------------------------
 # 2. Interview plan
 # ---------------------------------------------------------------------------
-def generate_interview_plan(resume_data: dict[str, Any] | None, role: str, num_questions: int) -> dict[str, Any]:
+def generate_interview_plan(
+    resume_data: dict[str, Any] | None,
+    role: str,
+    num_questions: int,
+    interview_type: str = "Mixed",
+    difficulty: str = "Intermediate",
+    language: str = "English",
+) -> dict[str, Any]:
     """Generate a greeting and a personalised list of interview questions."""
     settings = get_settings()
     num_questions = max(1, int(num_questions))
     role = sanitize_text(role).strip()
 
     if not settings.groq_api_key:
-        return _demo_interview_plan(role, resume_data, num_questions)
+        plan = _demo_interview_plan(role, resume_data, num_questions)
+        plan["interview_type"] = interview_type
+        plan["difficulty"] = difficulty
+        plan["language"] = language
+        plan["language_fallback"] = str(language or "English").lower() != "english"
+        return plan
 
     raw = chat_json(
         prompts.INTERVIEW_PLAN_SYSTEM,
-        prompts.build_interview_plan_user(resume_data, role, num_questions),
+        prompts.build_interview_plan_user(
+            resume_data,
+            role,
+            num_questions,
+            interview_type=interview_type,
+            difficulty=difficulty,
+            language=language,
+        ),
         temperature=0.6,
         max_tokens=2500,
     )
@@ -394,10 +413,24 @@ def generate_interview_plan(resume_data: dict[str, Any] | None, role: str, num_q
     if not questions:
         raise GroqServiceError("Groq did not return any interview questions. Please try again.")
 
-    return {"greeting": greeting, "questions": questions[:num_questions], "demo_mode": False}
+    return {
+        "greeting": greeting,
+        "questions": questions[:num_questions],
+        "demo_mode": False,
+        "interview_type": interview_type,
+        "difficulty": difficulty,
+        "language": language,
+    }
 
 
-def generate_next_question(role: str, resume_data: dict[str, Any] | None, asked_questions: list[dict[str, Any]] | None) -> dict[str, str]:
+def generate_next_question(
+    role: str,
+    resume_data: dict[str, Any] | None,
+    asked_questions: list[dict[str, Any]] | None,
+    interview_type: str = "Mixed",
+    difficulty: str = "Intermediate",
+    language: str = "English",
+) -> dict[str, str]:
     """Generate one extra question when the pre-generated plan has run out."""
     settings = get_settings()
     asked = asked_questions or []
@@ -408,7 +441,14 @@ def generate_next_question(role: str, resume_data: dict[str, Any] | None, asked_
     try:
         raw = chat_json(
             prompts.NEXT_QUESTION_SYSTEM,
-            prompts.build_next_question_user(role=role, resume_data=resume_data, asked_questions=asked),
+            prompts.build_next_question_user(
+                role=role,
+                resume_data=resume_data,
+                asked_questions=asked,
+                interview_type=interview_type,
+                difficulty=difficulty,
+                language=language,
+            ),
             temperature=0.7,
             max_tokens=500,
         )
@@ -512,6 +552,9 @@ def analyze_answer_and_next(
     asked_questions: list[dict[str, Any]] | None,
     asked_count: int,
     question_limit: int,
+    interview_type: str = "Mixed",
+    difficulty: str = "Intermediate",
+    language: str = "English",
 ) -> dict[str, Any]:
     """Evaluate the candidate's latest answer and decide whether to ask a follow-up."""
     settings = get_settings()
@@ -534,6 +577,9 @@ def analyze_answer_and_next(
             asked_questions=asked_questions,
             asked_count=asked_count,
             question_limit=question_limit,
+            interview_type=interview_type,
+            difficulty=difficulty,
+            language=language,
         ),
         temperature=0.4,
         max_tokens=700,

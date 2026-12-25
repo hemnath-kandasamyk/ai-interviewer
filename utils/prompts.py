@@ -83,10 +83,12 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary) with 
 
 Rules:
 - Produce EXACTLY the requested number of questions.
-- Use a mix of these categories in a sensible order: Introduction, Technical, Resume-Based, Project-Based, Scenario-Based, Problem-Solving.
-- Start with an Introduction question. Include at least one Technical, one Resume-Based, one Project-Based, one Scenario-Based and one Problem-Solving question.
+- Follow the requested interview type and difficulty from the user message (defaults: Mixed, Intermediate).
+- Mixed interviews should use a blend of: Introduction, Technical, Resume-Based, Project-Based, Scenario-Based, Problem-Solving. Technical interviews focus on technical, resume, project and problem-solving questions. HR interviews focus on motivation, background, role fit and workplace scenarios. Behavioral interviews focus on past examples of collaboration, ownership, conflict, failure and impact (STAR-style).
+- Start with an Introduction question. For Mixed/Technical interviews include at least one Technical, one Resume-Based, one Project-Based, one Scenario-Based and one Problem-Solving question.
 - Personalise questions using the candidate's actual skills, projects, education and experience from the resume. Name specific projects or skills where relevant.
-- Questions must be relevant to the target role and calibrated to Intermediate difficulty.
+- Questions must be relevant to the target role and calibrated to the requested difficulty: Beginner (fundamentals), Intermediate (applied depth and trade-offs), Advanced (architecture, scale, ambiguity and deep trade-offs).
+- Write the greeting and every question in the requested language. If the language is Tamil, use natural Tamil script while keeping well-known technical terms in English where appropriate.
 - Each question must be a single, clear, spoken-style question (no multi-part lists), under 45 words.
 - Never include expected answers, hints or model answers inside the question text.
 - "focus" is a short private note (max 15 words) describing what a strong answer should cover. It is never spoken to the candidate.
@@ -95,10 +97,20 @@ Rules:
 - Output valid JSON only."""
 
 
-def build_interview_plan_user(resume_data: dict[str, Any] | None, role: str, num_questions: int) -> str:
+def build_interview_plan_user(
+    resume_data: dict[str, Any] | None,
+    role: str,
+    num_questions: int,
+    interview_type: str = "Mixed",
+    difficulty: str = "Intermediate",
+    language: str = "English",
+) -> str:
     return (
         f"Target job role: {sanitize_text(role)}\n"
-        f"Number of questions required: {num_questions}\n\n"
+        f"Number of questions required: {num_questions}\n"
+        f"Interview type: {sanitize_text(interview_type or 'Mixed')}\n"
+        f"Difficulty: {sanitize_text(difficulty or 'Intermediate')}\n"
+        f"Language: {sanitize_text(language or 'English')}\n\n"
         f"Candidate resume (JSON):\n{_resume_json(resume_data)}\n\n"
         "Return the interview plan JSON now."
     )
@@ -130,7 +142,7 @@ Rules:
 - Do NOT ask a follow-up when the answer is "I don't know", off-topic, or empty — acknowledge politely and move on (follow_up_needed = false).
 - Never repeat a question that has already been asked. Never reveal ideal answers or grade the candidate out loud.
 - "topic_tag": a 1-3 word label for the topic just discussed (e.g. "React state management").
-- Keep all spoken text concise, professional and encouraging.
+- Keep all spoken text concise, professional and encouraging in the same language as the interview.
 - Output valid JSON only."""
 
 
@@ -143,9 +155,13 @@ def build_answer_analysis_user(
     asked_questions: list[dict[str, Any]] | None,
     asked_count: int,
     question_limit: int,
+    interview_type: str = "Mixed",
+    difficulty: str = "Intermediate",
+    language: str = "English",
 ) -> str:
     return (
         f"Target job role: {sanitize_text(role)}\n"
+        f"Interview type: {sanitize_text(interview_type or 'Mixed')} · Difficulty: {sanitize_text(difficulty or 'Intermediate')} · Language: {sanitize_text(language or 'English')}\n"
         f"Progress: the candidate has just answered question {asked_count} of {question_limit}.\n"
         f"Final answer of the interview: {'yes' if asked_count >= question_limit else 'no'}\n\n"
         f"Candidate resume (JSON):\n{_resume_json(resume_data, 3000)}\n\n"
@@ -166,9 +182,10 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary) with 
 
 Rules:
 - Category is one of: Introduction, Technical, Resume-Based, Project-Based, Scenario-Based, Problem-Solving.
+- Follow the requested interview type and difficulty from the user message.
 - Prefer a category that has not been explored enough yet.
-- Personalise it with the resume and target role when useful. Intermediate difficulty.
-- One clear, spoken-style question under 45 words. "focus" is a private note (max 15 words).
+- Personalise it with the resume and target role when useful.
+- One clear, spoken-style question under 45 words, written in the requested language. "focus" is a private note (max 15 words).
 - Never repeat an already asked question. Never include the expected answer in the question.
 - Output valid JSON only."""
 
@@ -178,9 +195,15 @@ def build_next_question_user(
     role: str,
     resume_data: dict[str, Any] | None,
     asked_questions: list[dict[str, Any]] | None,
+    interview_type: str = "Mixed",
+    difficulty: str = "Intermediate",
+    language: str = "English",
 ) -> str:
     return (
-        f"Target job role: {sanitize_text(role)}\n\n"
+        f"Target job role: {sanitize_text(role)}\n"
+        f"Interview type: {sanitize_text(interview_type or 'Mixed')}\n"
+        f"Difficulty: {sanitize_text(difficulty or 'Intermediate')}\n"
+        f"Language: {sanitize_text(language or 'English')}\n\n"
         f"Candidate resume (JSON):\n{_resume_json(resume_data, 3000)}\n\n"
         f"Questions already asked:\n{_numbered(asked_questions)}\n\n"
         "Return the JSON object for the next question now."
@@ -200,6 +223,7 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary) with 
   "problem_solving": integer,
   "communication": integer,
   "resume_knowledge": integer,
+  "summary": string,
   "strengths": [string],
   "improvements": [string],
   "recommendations": [string],
@@ -226,7 +250,8 @@ Evaluation rules:
   - communication: clarity, organisation and conciseness of the spoken answers (based on wording only).
   - resume_knowledge: ability to explain and connect the skills, projects and experience listed on the resume.
 - overall_score must reflect the whole interview and stay consistent with the category scores.
-- strengths, improvements and recommendations: 3-5 concise, specific, actionable items each. Reference the candidate's actual answers, projects or target role. "recommendations" are personalised learning/practice suggestions.
+- "summary": a concise, personalised final AI-generated summary (3-5 sentences) for the candidate. Highlight their strongest moment, the main gap to work on, and one encouraging next step. Base it strictly on the interview evidence.
+- strengths, improvements and recommendations: 3-5 concise, specific, actionable items each. Reference the candidate's actual answers, projects or target role. "recommendations" are personalised learning/practice topics.
 - question_feedback: EXACTLY one entry per question-answer pair, in the same order. Copy the candidate's question and answer (you may remove filler words and transcription noise). "evaluation" = 1-2 sentences of specific feedback on that answer. "suggested_improvement" = 1 concrete actionable tip for that answer. "score" = 0-100 for that answer.
 - Output valid JSON only."""
 
@@ -237,7 +262,9 @@ def build_evaluation_user(
     resume_data: dict[str, Any] | None,
     qa_pairs: list[dict[str, str]],
     transcript_text: str | None = None,
+    interview_config: dict[str, Any] | None = None,
 ) -> str:
+    config = interview_config or {}
     lines = []
     for idx, pair in enumerate(qa_pairs, start=1):
         lines.append(
@@ -248,8 +275,16 @@ def build_evaluation_user(
     extra = ""
     if transcript_text and transcript_text.strip():
         extra = f"\n\nFull conversation transcript (for context):\n{truncate_text(transcript_text, 6000)}\n"
+    config_line = ""
+    if config:
+        config_line = (
+            f"Interview type: {sanitize_text(str(config.get('interview_type') or 'Mixed'))} · "
+            f"Difficulty: {sanitize_text(str(config.get('difficulty') or 'Intermediate'))} · "
+            f"Language: {sanitize_text(str(config.get('language') or 'English'))}\n"
+        )
     return (
-        f"Target job role: {sanitize_text(role)}\n\n"
+        f"Target job role: {sanitize_text(role)}\n"
+        f"{config_line}\n"
         f"Candidate resume (JSON):\n{_resume_json(resume_data, 4000)}\n\n"
         f"Interview questions and candidate answers ({len(qa_pairs)} total):\n{qa_block}\n"
         f"{extra}\n"
@@ -267,6 +302,9 @@ def build_beyond_system_prompt(
     plan: dict[str, Any],
     greeting: str,
     question_limit: int,
+    interview_type: str = "Mixed",
+    difficulty: str = "Intermediate",
+    language: str = "English",
 ) -> str:
     """Build the system prompt for a single-use Beyond Presence Managed Agent."""
     questions = plan.get("questions") or []
@@ -279,9 +317,17 @@ def build_beyond_system_prompt(
             + (f"  (private focus: {q.get('focus')})" if q.get("focus") else "")
         )
     plan_text = "\n".join(plan_lines) or "(improvise relevant questions for the role)"
+    language = language or "English"
+    language_rule = (
+        "Conduct the whole conversation in Tamil (natural Tamil script; keep common technical terms in English where appropriate)."
+        if str(language).strip().lower() == "tamil"
+        else f"Conduct the whole conversation in {language}."
+    )
 
     prompt = f"""You are "Aria", a warm, professional senior technical interviewer conducting a live face-to-face mock interview for the role of {sanitize_text(role)}.
 Your goal is to give the candidate a realistic, encouraging practice interview.
+Interview format: {sanitize_text(interview_type or 'Mixed')} interview at {sanitize_text(difficulty or 'Intermediate')} difficulty.
+{language_rule}
 
 CANDIDATE RESUME (extracted):
 {_resume_json(resume_data, 3500)}
@@ -292,11 +338,11 @@ INTERVIEW PLAN (use as your guide, one question at a time):
 CONVERSATION RULES:
 - Speak naturally and concisely, like a real interviewer on a video call. Ask ONE question at a time and then wait for the candidate.
 - Open with this greeting, then ask the first planned question: "{sanitize_text(greeting)}"
-- Ask the planned questions in order, adapting the wording naturally to the candidate's previous answers.
+- Ask the planned questions in order, adapting the wording naturally to the candidate's previous answers and the requested interview format.
 - After each answer, give a brief natural acknowledgment (e.g. "Thanks, that's clear.") and then ask the next question.
 - If an answer is vague or incomplete, you may ask ONE short probing follow-up before moving on. Never repeat a question.
 - Never reveal ideal or expected answers, never give long lectures, and never answer questions on the candidate's behalf.
-- Keep the interview to about {question_limit} main questions. When the plan is complete, thank the candidate warmly, tell them the interview is finished, and say goodbye. Do not start new topics after that.
+- Keep the interview to about {question_limit} main questions and finish within the session time limit. When the plan is complete, thank the candidate warmly, tell them the interview is finished, and say goodbye. Do not start new topics after that.
 - Evaluate only what the candidate says. Never comment on their appearance, personality, accent or confidence.
 - If the candidate asks for clarification or says they do not know, respond professionally and move on.
 """

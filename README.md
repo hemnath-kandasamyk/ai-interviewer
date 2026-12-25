@@ -12,12 +12,16 @@ Built to the **AI Interviewer PRD v1.0**.
 
 ## Features
 
-| Stage | What happens |
+The app follows a guided seven-step flow: **Landing → Resume Upload → Role & Configuration → Full-Screen Interview → Completion → Result Dashboard**.
+
+| Step | What happens |
 |---|---|
-| **1. Resume Upload** | PDF-only upload validated in memory, text extracted with **PyMuPDF**, analysed by **Groq** into a structured candidate profile (name, education, skills, languages, projects, experience, certifications). |
-| **2. Role Selection** | Pick one of eight suggested roles or enter a custom role, choose the interview mode, and preview the interview blueprint. |
-| **3. AI Face-to-Face Interview** | Personalised interview generated from the resume + role. Aria asks one question at a time, listens to spoken answers (Groq Whisper), reacts naturally, asks adaptive follow-ups, and voices questions (Groq Orpheus TTS / browser speech fallback). Optionally runs as a **live video avatar** via **Beyond Presence**. |
-| **4. Interview Result** | Overall score /100, category scores (Technical Knowledge, Answer Relevance, Problem-Solving, Communication, Resume Knowledge), strengths, areas of improvement, question-wise feedback and personalised recommendations. Downloadable as Markdown or JSON. |
+| **Landing** | A polished overview of the platform (AI-powered interviews, resume-based questions, real-time AI avatar, instant evaluation) with a prominent **Start Interview** call to action. |
+| **1. Resume Upload** | Drag-and-drop **PDF-only** upload validated in memory, with the file name, size, upload status, a first-page preview and one-click replace/remove. Text is extracted with **PyMuPDF** and analysed by **Groq** into a structured candidate profile (name, education, skills, languages, projects, experience, certifications). You cannot continue without a valid PDF. |
+| **2. Role & Configuration** | Pick one of **12 suggested roles** (with search) or enter a custom role, then configure interview type (Technical / HR / Behavioral / Mixed), difficulty (Beginner / Intermediate / Advanced), number of questions (5 / 10 / 15), duration (10 / 20 / 30 / 45 min) and language (English / Tamil). Defaults: **Software Engineer · Mixed · Intermediate · 10 questions · 20 min · English**. **Reset to Defaults** restores every setting while keeping your resume. |
+| **3. Full-Screen Interview** | A distraction-free interview room that fills the viewport and hides Streamlit chrome. Aria asks one question at a time, listens to spoken answers (Groq Whisper) or typed answers, reacts naturally, asks adaptive follow-ups, and voices questions (Groq Orpheus TTS / browser speech fallback). Includes a live camera preview, speaking indicator, captions, mic/camera toggles, fullscreen button, elapsed/remaining timers, progress bar and an end-interview confirmation. Optionally runs as a **live video avatar** via **Beyond Presence**. |
+| **4. Completion** | A session summary (total duration, questions answered, format and mode) with a button to generate the report. A clear loading state is shown while Groq evaluates — duplicate generation is prevented. |
+| **5. Interview Result** | Overall /100 ring, category scores (Technical Knowledge, Communication, Problem-Solving, Answer Relevance, Resume Knowledge), final AI summary, strengths, areas to improve, question-wise feedback, recommended learning topics and Markdown/JSON downloads. |
 
 ### Two interview modes
 
@@ -37,6 +41,11 @@ Built to the **AI Interviewer PRD v1.0**.
 - **API failure mid-interview?** Errors are shown inline and your answers are preserved so you can retry without
   losing progress.
 - **Beyond avatar setup fails?** Retry, or switch to Guided Voice mode with one click.
+- **No camera / microphone permission?** The interview room explains the permission problem in plain language, keeps
+  the avatar and question visible, and lets you continue with **typed answers** (camera preview shows a placeholder).
+- **Tamil TTS / speech not available on the device?** Aria falls back to an English browser voice with an on-screen
+  note; questions are always shown as text and captions.
+- **Browser fullscreen unsupported?** The room still fills the browser viewport; the fullscreen button is optional.
 
 ---
 
@@ -44,12 +53,12 @@ Built to the **AI Interviewer PRD v1.0**.
 
 ```text
 AI-Interviewer/
-├── app.py                        # Streamlit entry point, routing, sidebar, theme
+├── app.py                        # Streamlit entry point, routing, sidebar, theme + responsive CSS
 ├── components/
-│   ├── resume_upload.py          # Stage 1: landing page + PDF upload + resume summary
-│   ├── role_selection.py         # Stage 2: job role + interview mode selection
-│   ├── interview_room.py         # Stage 3: guided voice room + Beyond live avatar room
-│   └── result_dashboard.py       # Stage 4: evaluation trigger + report dashboard
+│   ├── resume_upload.py          # Landing page + Stage 1: PDF upload, preview + resume summary
+│   ├── role_selection.py         # Stage 2: role cards/search/custom role + interview configuration
+│   ├── interview_room.py         # Stage 3: full-screen guided voice room + Beyond live avatar room
+│   └── result_dashboard.py       # Completion screen + report loader + Stage 4 result dashboard
 ├── services/
 │   ├── groq_service.py           # Groq LLM: resume analysis, plan, answer analysis, demo fallbacks
 │   ├── beyond_service.py         # Beyond Presence REST API: agents, embed URL, transcripts
@@ -79,7 +88,10 @@ AI-Interviewer/
 
 ### 1. Prerequisites
 
-- Python **3.10+** (developed and tested on Python 3.15)
+- Python **3.10+** with **Streamlit >= 1.68** (Python 3.12 or 3.13 recommended on Streamlit Community Cloud)
+- A modern Chromium/Firefox/Safari browser with microphone (and optionally camera) access
+
+> No API keys? The app still runs end-to-end in offline demo mode.
 
 ### 2. Create a virtual environment & install dependencies
 
@@ -110,10 +122,12 @@ BEYOND_API_KEY=sk-...
 | `BEYOND_API_KEY` | No | Beyond Presence API key from <https://bey.studio/settings/api-keys>. Enables the live video avatar mode. |
 | `BEYOND_AVATAR_ID` | No | Pin a specific avatar. Leave empty to use the first available avatar on your account. |
 | `BEYOND_BASE_URL` | No | Default `https://api.bey.dev`. |
-| `INTERVIEW_QUESTION_COUNT` | No | Default `10` (clamped 3–20). |
-| `INTERVIEW_MAX_DURATION_MINUTES` | No | Default `20` (also used as the Beyond session length cap). |
+| `INTERVIEW_QUESTION_COUNT` | No | Initial question-count default `10` (clamped 3–20). Values outside 5/10/15 are added to the dropdown options. |
+| `INTERVIEW_MAX_DURATION_MINUTES` | No | Initial duration default `20` (clamped 5–90; also used as the Beyond session length cap). Values outside 10/20/30/45 are added to the options. |
 | `RESUME_MAX_SIZE_MB` | No | Default `5` (absolute cap 25 MB). |
 
+> The environment defaults seed the first-run interview configuration (and **Reset to Defaults**). Every candidate can still change role, type, difficulty, question count, duration and language on the configuration screen.
+>
 > Restart the Streamlit app after editing `.env`.
 
 ### 4. Run the app
@@ -134,16 +148,44 @@ python -m unittest discover -s tests -v
 
 ## How the Interview Works
 
+### Flow and controls
+
+1. **Landing** — open the app and choose **Start Interview**.
+2. **Resume Upload** — drop a PDF resume (or browse), check its status and first-page preview, then continue.
+3. **Role & Configuration** — pick a role card (12 roles with search) or enter a custom role, adjust the interview
+   type / difficulty / question count / duration / language, and choose Guided Voice or Live AI Avatar when available.
+   The first interview type defaults to Mixed, difficulty Intermediate, 10 questions, 20 minutes, English, and role
+   Software Engineer. **Reset to Defaults** resets every value on this screen but keeps the uploaded resume.
+4. **Full-Screen Interview Room** — Streamlit's sidebar and header are hidden and the room fills the viewport. The
+   top bar shows the role, live connection status, config chips, elapsed and remaining time (countdown based on the
+   configured duration), and a progress bar with "Question X of N". The toolbar provides:
+   - **Mic on/off** — mute pauses recording; when muted you can still type.
+   - **Camera on/off** — candidate preview tile (camera is optional and never used for evaluation).
+   - **Captions** — shows/hides what Aria is saying as text.
+   - **Full screen** — browser fullscreen where supported.
+   - **End Interview** — asks for confirmation, keeps everything answered so far, then opens the completion screen.
+   The room shows a clear loading state while Aria is connecting/generating the plan and friendly error cards with
+   **Retry** / **Switch to Guided Voice** when provider calls fail.
+5. **Completion** — duration, answered count and format summary, with **Generate Interview Report**.
+6. **Result Dashboard** — overall score /100, the five category score cards, final AI summary, strengths, areas to
+   improve, question-wise feedback, recommended learning topics, and **Download Markdown** / **Download JSON**.
+   From here you can **Retake Interview**, **Start New Interview** or **New Interview**.
+
+The configured language (English or Tamil) is passed to question generation, the answer transcription call and the
+Beyond agent (`language` code), and browser speech picks a matching voice where available.
+
 ### Guided Voice Interview
 
-1. Aria's greeting + a **10-question mixed interview plan** (Introduction, Technical, Resume-Based, Project-Based,
-   Scenario-Based, Problem-Solving) is generated in one Groq call, personalised to your resume and target role.
+1. Aria's greeting + a **personalised interview plan** (Introduction, Technical, Resume-Based, Project-Based,
+   Scenario-Based, Problem-Solving) is generated in one Groq call, tailored to your resume, target role, interview
+   type, difficulty, question count, duration and language. In offline demo mode a built-in role-aware bank is used
+   instead.
 2. Each question is voiced with Groq Orpheus TTS (falls back to browser speech synthesis) and shown on screen.
 3. You record your answer with the microphone. The audio is transcribed with Groq Whisper (you can also type).
 4. Groq scores the answer privately, produces a short spoken acknowledgment, and decides whether a probing follow-up
-   is worthwhile. Follow-ups are inserted into the queue while keeping the total at the configured question limit
-   (10 by default, ~15–20 minutes).
-5. After the last question (or when you end the interview), Groq evaluates the whole interview and builds the report.
+   is worthwhile. Follow-ups are inserted into the queue while keeping the total at the configured question limit.
+5. After the last question, the timer reaches zero, or you end the interview, the completion screen appears and Groq
+   evaluates the whole interview and builds the report.
 
 ### Live AI Avatar (Beyond Presence)
 
@@ -169,15 +211,33 @@ The report follows the PRD schema:
   "problem_solving": 78,
   "communication": 80,
   "resume_knowledge": 79,
+  "summary": "Final AI-generated debrief...",
   "strengths": ["..."],
   "improvements": ["..."],
-  "recommendations": ["..."]
+  "recommendations": ["..."],
+  "question_feedback": [
+    {
+      "question": "...",
+      "answer": "...",
+      "score": 84,
+      "evaluation": "...",
+      "suggested_improvement": "..."
+    }
+  ],
+  "metadata": {
+    "candidate_name": "Jane Doe",
+    "role": "Python Developer",
+    "num_questions": 10,
+    "generated_at": "2026-01-01T10:00:00+00:00",
+    "demo_mode": false
+  }
 }
 ```
 
-Question-wise feedback (`question`, `answer`, `score`, `evaluation`, `suggested_improvement`) is included in the app and
-exports. Scores are indicative AI-generated assessments of a practice interview — **not** objective measurements of
-employability. Evaluation is based only on answer content, never on personality, confidence or appearance.
+`summary` powers the Final AI Summary card, `recommendations` powers Recommended Learning Topics and
+`question_feedback` powers the expandable question-wise review. Scores are indicative AI-generated assessments of a
+practice interview — **not** objective measurements of employability. Evaluation is based only on answer content,
+never on personality, confidence or appearance.
 
 ---
 
@@ -185,8 +245,12 @@ employability. Evaluation is based only on answer content, never on personality,
 
 The app keeps all state in Streamlit session state (in memory on the server for the life of your browser session):
 
-`resume_data`, `selected_role`, `interview_id`, `questions`, `responses`, `current_question`, `interview_status`,
-`final_report` (plus UI/flow helpers such as `stage`, `interview_mode`, `interview_plan`, `transcript_text`).
+`stage`, `resume_data`, `resume_file_info`, `resume_upload_nonce`, `resume_preview_png`, `selected_role`,
+`role_search`, `custom_role_input`, `interview_config` (`job_role`, `interview_type`, `difficulty`, `num_questions`,
+`duration_minutes`, `language`), `interview_mode`, `interview_id`, `interview_plan`, `questions`, `responses`,
+`current_question`, `interview_status`, `interview_started_at`, `interview_ended_at`, `final_report` and UI/flow
+helpers (timer/playback, captions, mic/camera toggles, notices etc.). All of it is preserved across Streamlit reruns
+and cleared by **Start New Interview**.
 
 **Retention policy (MVP):**
 
@@ -280,18 +344,25 @@ pinned: false
 | "Groq rejected the API key" | Verify the key at <https://console.groq.com/keys> and that `.env` sits next to `app.py`. |
 | "Groq rejected the request ... check GROQ_MODEL" | The configured model may be deprecated; set `GROQ_MODEL` to a currently supported model. |
 | Resume rejected as "No readable text" | Scanned/image-only PDFs are not supported — upload a text-based PDF (export from Word/Google Docs). |
-| Microphone doesn't record in the browser | Allow microphone permission for `localhost:8501`; in Live Avatar mode use the "Open in a new tab" button if the embed is blocked. |
+| Resume rejected / wrong file type | Only `.pdf` files are accepted; remove the file and upload a valid, unlocked PDF up to `RESUME_MAX_SIZE_MB`. |
+| Microphone doesn't record in the browser | Allow microphone permission for `localhost:8501` (or your deployed HTTPS URL); in the room, re-enable the mic in the toolbar, or type your answer instead. In Live Avatar mode use the "Open in a new tab" button if the embed is blocked. |
+| Camera preview shows a permission message | Allow camera access in the browser and toggle **Camera off → on**, or leave the camera off — it is optional and never used for evaluation. |
+| Timer reaches 00:00 | The interview ends automatically and moves to the completion screen with the answers recorded so far. |
+| Clicked End Interview by mistake | Choose **Continue interview** in the confirmation dialog; your timer keeps running. |
+| Full-screen button does nothing | Browser fullscreen may be blocked by an iframe/embedded preview; open the app in its own top-level tab or use F11. |
+| Tamil voice is not spoken | Browser speech falls back to an English voice when no Tamil voice is installed; the Tamil question is still shown on screen and captions. Groq TTS is English-only. |
 | Avatar mode errors with "Beyond Presence rejected the API key" | Check `BEYOND_API_KEY` in `.env`; the key is verified immediately when entering the avatar room. |
 | Avatar finds no avatar | Create an avatar in Beyond Studio or set `BEYOND_AVATAR_ID` in `.env`. Then retry or switch to Guided mode. |
 | "No completed question-and-answer turns were found yet" | Speak with the avatar (allow the mic), end the call inside the avatar room, wait a few seconds and click **End Interview & Evaluate** again. |
 | Browser speech is silent in demo mode | Browser autoplay policies may block speech until you interact with the page; the question is always shown on screen and Groq TTS plays automatically when a key is configured. |
 | TTS unavailable | Questions still appear on screen; the app falls back to browser speech synthesis when Groq TTS fails. |
+| Report generation fails | The error card keeps your answers; click **Try again** to re-run evaluation (duplicate generation is prevented once a report exists). |
 
 ---
 
 ## Tech Stack
 
-- **Frontend:** Streamlit (custom dark theme)
+- **Frontend:** Streamlit (custom dark SaaS-style UI, responsive layout, full-screen interview room, Material Symbols icons)
 - **Language:** Python
 - **LLM / STT / TTS:** Groq API (`groq` SDK)
 - **Virtual Interviewer:** Beyond Presence REST API

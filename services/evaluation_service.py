@@ -5,7 +5,7 @@ import json
 import re
 from typing import Any
 
-from services.groq_service import GroqServiceError, chat_json
+from services.groq_service import chat_json
 from utils import prompts
 from utils.helpers import get_settings, now_utc_iso, truncate_text
 from utils.validators import clamp_score, sanitize_text
@@ -299,16 +299,32 @@ def build_heuristic_report(
         "resume_knowledge": agg["resume_knowledge"],
     }
     overall = _overall_from_categories(categories)
+    candidate = candidate_name or (resume_data or {}).get("name") or "Candidate"
+    strongest = next((k for k, v in sorted(categories.items(), key=lambda kv: kv[1], reverse=True)), "technical_knowledge")
+    weakest = next((k for k, v in sorted(categories.items(), key=lambda kv: kv[1])), "technical_knowledge")
+    strongest_label = CATEGORY_LABELS.get(strongest, strongest)
+    weakest_label = CATEGORY_LABELS.get(weakest, weakest)
+    summary = (
+        f"{candidate} completed a practice interview for the {role} role, answering {len(qa_pairs)} "
+        f"question{'s' if len(qa_pairs) != 1 else ''} with an overall score of {overall}/100. "
+        f"The strongest area was {strongest_label} ({categories[strongest]}/100), while {weakest_label} "
+        f"({categories[weakest]}/100) is the clearest area to develop next. "
+        "Review the question-wise feedback, practise structured answers with concrete examples, "
+        "and use the recommended learning topics to prepare for the next attempt."
+    )
+    if strengths:
+        summary += f" One highlight: {truncate_text(strengths[0], 140)}"
 
     return {
         "overall_score": overall,
         **categories,
+        "summary": summary,
         "strengths": strengths,
         "improvements": improvements,
         "recommendations": recommendations,
         "question_feedback": feedback,
         "metadata": {
-            "candidate_name": candidate_name or (resume_data or {}).get("name") or "Candidate",
+            "candidate_name": candidate,
             "role": role,
             "num_questions": len(qa_pairs),
             "generated_at": now_utc_iso(),
@@ -372,10 +388,15 @@ def normalize_report(
     strengths = _clean_list(raw.get("strengths"), 6) or heuristic["strengths"]
     improvements = _clean_list(raw.get("improvements"), 6) or heuristic["improvements"]
     recommendations = _clean_list(raw.get("recommendations"), 6) or heuristic["recommendations"]
+    summary = sanitize_text(str(raw.get("summary") or "")).strip()
+    if not summary:
+        summary = heuristic["summary"]
+    summary = truncate_text(summary, 1000)
 
     return {
         "overall_score": overall,
         **categories,
+        "summary": summary,
         "strengths": strengths,
         "improvements": improvements,
         "recommendations": recommendations,
@@ -413,6 +434,7 @@ def generate_final_report(
     responses: list[dict[str, Any]] | None,
     transcript_text: str | None = None,
     candidate_name: str | None = None,
+    interview_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Generate the structured interview report (AI when configured, heuristic otherwise).
 
@@ -425,6 +447,13 @@ def generate_final_report(
     if not answered:
         raise EvaluationError("No answered questions were recorded, so a report cannot be generated.")
 
+    config = interview_config if isinstance(interview_config, dict) else {}
+    config_meta = {
+        "interview_type": str(config.get("interview_type") or "Mixed"),
+        "difficulty": str(config.get("difficulty") or "Intermediate"),
+        "language": str(config.get("language") or "English"),
+    }
+
     settings = get_settings()
     if not settings.groq_api_key:
         report = build_heuristic_report(
@@ -433,6 +462,7 @@ def generate_final_report(
             qa_pairs=qa_pairs,
             candidate_name=candidate_name,
         )
+        report["metadata"].update(config_meta)
         return report
 
     raw = chat_json(
@@ -442,11 +472,12 @@ def generate_final_report(
             resume_data=resume_data,
             qa_pairs=qa_pairs,
             transcript_text=transcript_text,
+            interview_config=interview_config,
         ),
         temperature=0.2,
         max_tokens=4000,
     )
-    return normalize_report(
+    report = normalize_report(
         raw,
         role=role,
         resume_data=resume_data,
@@ -454,6 +485,8 @@ def generate_final_report(
         candidate_name=candidate_name,
         demo_mode=False,
     )
+    report["metadata"].update(config_meta)
+    return report
 
 
 # ---------------------------------------------------------------------------
@@ -472,7 +505,12 @@ def report_to_markdown(report: dict[str, Any]) -> str:
         f"- **Target Role:** {meta.get('role', '')}",
         f"- **Questions Evaluated:** {meta.get('num_questions', len(report.get('question_feedback', [])))}",
         f"- **Generated:** {meta.get('generated_at', '')}",
+        f"- **Interview Format:** {meta.get('interview_type', 'Mixed')} · {meta.get('difficulty', 'Intermediate')} · {meta.get('language', 'English')}",
         f"- **Overall Score:** **{report.get('overall_score', 0)} / 100**",
+        "",
+        "## Final AI Summary",
+        "",
+        str(report.get("summary") or "No summary was generated."),
         "",
         "## Category-wise Evaluation",
         "",
@@ -486,7 +524,7 @@ def report_to_markdown(report: dict[str, Any]) -> str:
     lines.extend(f"- {item}" for item in report.get("strengths", []))
     lines.extend(["", "## Areas of Improvement", ""])
     lines.extend(f"- {item}" for item in report.get("improvements", []))
-    lines.extend(["", "## Recommendations", ""])
+    lines.extend(["", "## Recommended Learning Topics", ""])
     lines.extend(f"- {item}" for item in report.get("recommendations", []))
 
     lines.extend(["", "## Question-wise Feedback", ""])

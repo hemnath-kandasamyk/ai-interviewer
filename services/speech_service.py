@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import time
 
-from services.groq_service import GroqServiceError, _get_client, _map_groq_error
+from services.groq_service import _get_client, _map_groq_error
 from utils.helpers import get_settings, truncate_text
 
 
@@ -41,7 +41,7 @@ def tts_fallback_reason() -> str:
     return ""
 
 
-def transcribe_audio(audio_bytes: bytes, filename: str = "answer.wav") -> str:
+def transcribe_audio(audio_bytes: bytes, filename: str = "answer.wav", language: str | None = None) -> str:
     """Transcribe recorded candidate audio to text using Groq Whisper."""
     if not audio_bytes:
         raise SpeechToTextError("No audio was recorded. Please record your answer or type it instead.")
@@ -65,8 +65,9 @@ def transcribe_audio(audio_bytes: bytes, filename: str = "answer.wav") -> str:
             "response_format": "json",
             "temperature": 0.0,
         }
-        if settings.stt_language:
-            kwargs["language"] = settings.stt_language
+        language_code = (language or settings.stt_language or "").strip()
+        if language_code:
+            kwargs["language"] = language_code
         transcription = client.audio.transcriptions.create(**kwargs)
     except Exception as exc:
         mapped = _map_groq_error(exc)

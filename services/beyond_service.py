@@ -117,7 +117,13 @@ def resolve_avatar_id() -> str:
     return avatar_id
 
 
-def create_interview_agent(*, system_prompt: str, greeting: str, max_session_minutes: int = 20) -> dict[str, str]:
+def create_interview_agent(
+    *,
+    system_prompt: str,
+    greeting: str,
+    max_session_minutes: int = 20,
+    language: str = "en",
+) -> dict[str, str]:
     """Create a single-use Beyond Presence Managed Agent for this interview.
 
     Returns ``{"id": agent_id, "embed_url": "https://bey.chat/<agent_id>"}``.
@@ -129,7 +135,7 @@ def create_interview_agent(*, system_prompt: str, greeting: str, max_session_min
         "system_prompt": (system_prompt or "")[:9900],
         "greeting": truncate_text(greeting, 900),
         "max_session_length_minutes": max(5, min(90, int(max_session_minutes))),
-        "language": "en",
+        "language": (language or "en").strip() or "en",
     }
     data = _request("POST", "/v1/agents", json_body=payload, timeout=45)
     if not isinstance(data, dict) or not data.get("id"):

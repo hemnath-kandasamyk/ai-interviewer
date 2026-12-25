@@ -118,6 +118,38 @@ def extract_text_from_pdf(data: bytes) -> str:
     return text
 
 
+def inspect_pdf(data: bytes, preview_dpi: int = 96) -> dict[str, Any]:
+    """Return page count and a PNG preview of the first page (in memory)."""
+    if not data:
+        raise ResumeParseError("The uploaded file is empty. Please upload a valid PDF resume.")
+    try:
+        import pymupdf
+    except ImportError as exc:  # pragma: no cover - dependency guard
+        raise ResumeParseError("PyMuPDF is not installed. Run: pip install -r requirements.txt") from exc
+    try:
+        doc = pymupdf.open(stream=data, filetype="pdf")
+    except Exception as exc:
+        raise ResumeParseError("This file could not be opened as a valid PDF. Please upload another PDF.") from exc
+    try:
+        if doc.needs_pass:
+            raise ResumeParseError("This PDF is password-protected. Please upload an unlocked copy of your resume.")
+        if doc.page_count == 0:
+            raise ResumeParseError("The PDF has no pages. Please upload a valid resume.")
+        preview_png = b""
+        try:
+            scale = max(0.5, min(2.0, float(preview_dpi) / 72.0))
+            pix = doc[0].get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+            preview_png = pix.tobytes("png")
+        except Exception:
+            preview_png = b""
+        return {"pages": int(doc.page_count), "preview_png": preview_png}
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+
+
 # ---------------------------------------------------------------------------
 # Heuristic resume parsing (used only in offline demo mode)
 # ---------------------------------------------------------------------------

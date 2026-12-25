@@ -1,9 +1,4 @@
-"""Stage 4 - Interview Result dashboard.
-
-While the stage is ``GENERATE_RESULT`` the component calls the evaluation
-service (Groq-powered, or heuristic in offline demo mode). Once the report is
-ready it is rendered as a dashboard and the stage becomes ``COMPLETED``.
-"""
+"""Completion screen + Stage 4 - Interview Result dashboard."""
 from __future__ import annotations
 
 import math
@@ -21,6 +16,7 @@ from utils.helpers import (
     STAGE_COMPLETED,
     STAGE_GENERATE_RESULT,
     STAGE_INTERVIEW,
+    STAGE_INTERVIEW_DONE,
     STAGE_SELECT_ROLE,
     STAGE_UPLOAD_RESUME,
     STATUS_COMPLETED,
@@ -29,17 +25,18 @@ from utils.helpers import (
     clear_all_session,
     esc,
     format_duration,
+    get_interview_config,
     inline_html,
     reset_interview_state,
     truncate_text,
 )
 
 _CATEGORY_ICONS = {
-    "technical_knowledge": "🧠",
-    "answer_relevance": "🎯",
-    "problem_solving": "🧩",
-    "communication": "🗣️",
-    "resume_knowledge": "📄",
+    "technical_knowledge": "psychology",
+    "answer_relevance": "target",
+    "problem_solving": "extension",
+    "communication": "record_voice_over",
+    "resume_knowledge": "description",
 }
 
 
@@ -101,16 +98,148 @@ def _score_ring(score: int) -> str:
     """)
 
 
-def _list_card(title: str, icon: str, items: list[str], css: str) -> str:
-    rows = "".join(f'<li><span class="li-icon">{icon}</span><span>{esc(item)}</span></li>' for item in items)
+def _list_card(title: str, icon: str, items: list[str], css: str, *, material: bool = False) -> str:
+    icon_tag = f'<span class="li-icon mi">{esc(icon)}</span>' if material else f'<span class="li-icon">{icon}</span>'
+    rows = "".join(f'<li>{icon_tag}<span>{esc(item)}</span></li>' for item in items)
     if not rows:
-        rows = '<li><span class="li-icon">•</span><span class="muted">No items were generated for this section.</span></li>'
+        rows = f'<li>{icon_tag}<span class="muted">No items were generated for this section.</span></li>'
     return inline_html(f"""
     <div class="card card-tall">
       <div class="card-title">{esc(title)}</div>
       <ul class="result-list {css}">{rows}</ul>
     </div>
     """)
+
+
+def _score_cards(report: dict[str, Any]) -> str:
+    """Return the 5 category score cards with progress bars as one HTML block."""
+    cards = ""
+    for key, label in CATEGORY_LABELS.items():
+        value = max(0, min(100, int(report.get(key) or 0)))
+        icon = _CATEGORY_ICONS.get(key, "insights")
+        tone = "high" if value >= 75 else ("low" if value < 50 else "")
+        icon_tone = "green" if value >= 75 else ("amber" if value < 50 else "")
+        cards += inline_html(f"""
+        <div class="score-card">
+          <div class="score-card-top">
+            <div class="icon-box {icon_tone}"><span class="mi">{icon}</span></div>
+            <div class="score-card-value">{value}<span>/100</span></div>
+          </div>
+          <div class="score-card-label">{esc(label)}</div>
+          <div class="bar"><div class="bar-fill {tone}" style="width:{value}%"></div></div>
+        </div>
+        """)
+    return f'<div class="score-grid">{cards}</div>'
+
+
+def _duration_seconds() -> int:
+    s = st.session_state
+    started = s.interview_started_at
+    ended = s.interview_ended_at
+    if started and ended:
+        return max(0, int(ended - started))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Completion screen (between the interview and report generation)
+# ---------------------------------------------------------------------------
+def render_interview_completion() -> None:
+    """Professional completion screen with a guarded Generate Report action."""
+    s = st.session_state
+    if not s.selected_role or not s.resume_data:
+        s.stage = STAGE_UPLOAD_RESUME
+        st.rerun()
+        return
+
+    s.stage = STAGE_INTERVIEW_DONE
+    config = get_interview_config()
+    answered = len(s.responses or [])
+    duration = _duration_seconds()
+    role = s.selected_role
+    mode_label = "Live AI Avatar" if s.interview_mode == MODE_AVATAR else "Guided Voice Interview"
+    candidate = (s.resume_data or {}).get("name") or "Candidate"
+    duration_label = format_duration(duration) if duration else "00:00"
+
+    st.markdown(
+        inline_html(
+            f"""
+            <div class="completion-wrap">
+              <div class="completion-hero">
+                <div class="completion-icon"><span class="mi">task_alt</span></div>
+                <div class="section-label">Interview Complete</div>
+                <h1>Great work, {esc(candidate)} — you finished your interview</h1>
+                <p>Your responses for the <b class="accent">{esc(role)}</b> role are saved in this session.
+                Generate your report to see an overall score, category breakdown, AI summary and question-wise
+                feedback. Evaluation looks at answer content only — never appearance or personality.</p>
+                <div class="completion-stats">
+                  <div class="completion-stat">
+                    <div class="k"><span class="mi">timer</span>Total duration</div>
+                    <div class="v">{esc(duration_label)}</div>
+                  </div>
+                  <div class="completion-stat">
+                    <div class="k"><span class="mi">help</span>Questions answered</div>
+                    <div class="v">{answered} of {config['num_questions']}</div>
+                  </div>
+                  <div class="completion-stat">
+                    <div class="k"><span class="mi">category</span>Interview format</div>
+                    <div class="v">{esc(config['interview_type'])} · {esc(config['difficulty'])}</div>
+                  </div>
+                  <div class="completion-stat">
+                    <div class="k"><span class="mi">mic</span>Interview mode</div>
+                    <div class="v" style="font-size:.92rem">{esc(mode_label)}</div>
+                  </div>
+                </div>
+              </div>
+              <div class="completion-next">
+                <div class="icon-box"><span class="mi">auto_awesome</span></div>
+                <div>
+                  <div class="summary-card-title" style="margin-bottom:2px">What happens next</div>
+                  <ul>
+                    <li>Aria reviews each answer and scores Technical Knowledge, Communication, Problem-Solving,
+                    Answer Relevance and Resume Knowledge.</li>
+                    <li>You get an overall score out of 100, strengths, areas to improve, recommended learning topics
+                    and question-by-question feedback.</li>
+                    <li>Report generation runs once — duplicate clicks are ignored, and your answers stay safe if it fails.</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+            """
+        ),
+        unsafe_allow_html=True,
+    )
+
+    if s.interview_demo_mode:
+        st.markdown(
+            '<div class="notice notice-amber"><span class="mi">bolt</span> <b>Offline demo mode:</b> the report '
+            "uses rule-based heuristic scoring. Add <code>GROQ_API_KEY</code> to <code>.env</code> for AI-generated "
+            "evaluation and summaries.</div>",
+            unsafe_allow_html=True,
+        )
+
+    st.write("")
+    if st.button(
+        "Generate Interview Report",
+        type="primary",
+        icon=":material/auto_awesome:",
+        width="stretch",
+        key="generate_report_btn",
+        disabled=answered == 0 or bool(s.report_generation_started),
+    ):
+        if not s.report_generation_started and answered > 0:
+            s.report_generation_started = True
+            s.interview_status = STATUS_GENERATING
+            s.final_report_error = None
+            s.stage = STAGE_GENERATE_RESULT
+            st.rerun()
+
+    if answered == 0:
+        st.warning("No answered questions were recorded, so a report cannot be generated.")
+    else:
+        st.caption(
+            "Click once to start. Generation may take a few seconds while Aria reviews your answers."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -130,15 +259,28 @@ def _render_error(error: str) -> None:
             st.caption("No answered questions were recorded, so there is nothing to evaluate yet.")
         c1, c2 = st.columns(2)
         with c1:
-            if st.button("🔄 Retry evaluation", type="primary", use_container_width=True, key="retry_evaluation"):
+            if st.button(
+                "Retry evaluation",
+                type="primary",
+                icon=":material/refresh:",
+                width="stretch",
+                key="retry_evaluation",
+            ):
                 s.final_report_error = None
+                s.report_generation_started = True
                 s.interview_status = STATUS_GENERATING
+                s.stage = STAGE_GENERATE_RESULT
                 st.rerun()
         with c2:
-            if st.button("Start over", use_container_width=True, key="error_start_over"):
+            if st.button(
+                "Start over",
+                icon=":material/replay:",
+                width="stretch",
+                key="error_start_over",
+            ):
                 s.final_report_error = None
                 reset_interview_state()
-                s.selected_role = None
+                s.selected_role = "Software Engineer"
                 s.stage = STAGE_SELECT_ROLE if s.resume_data else STAGE_UPLOAD_RESUME
                 st.rerun()
 
@@ -184,42 +326,58 @@ def _render_report(report: dict[str, Any]) -> None:
         unsafe_allow_html=True,
     )
 
-    # ---- Category-wise evaluation + Strengths --------------------------------
-    cat_rows = ""
-    for key, label in CATEGORY_LABELS.items():
-        value = max(0, min(100, int(report.get(key) or 0)))
-        icon = _CATEGORY_ICONS.get(key, "•")
-        tone = "high" if value >= 75 else ("low" if value < 50 else "")
-        cat_rows += inline_html(f"""
-        <div class="cat-row">
-          <div class="cat-top"><span>{icon} {esc(label)}</span><span class="cat-score">{value}<span class="cat-max">/100</span></span></div>
-          <div class="bar"><div class="bar-fill {tone}" style="width:{value}%"></div></div>
+    # ---- Final AI summary ----------------------------------------------------
+    summary = str(report.get("summary") or "").strip()
+    if summary:
+        st.markdown(
+            inline_html(f"""
+            <div class="summary-card">
+              <div class="icon-box cyan"><span class="mi">auto_awesome</span></div>
+              <div>
+                <div class="summary-card-title">Final AI Summary</div>
+                <p>{esc(summary)}</p>
+              </div>
+            </div>
+            """),
+            unsafe_allow_html=True,
+        )
+
+    # ---- Category score cards ------------------------------------------------
+    st.markdown(
+        inline_html("""
+        <div class="section-head" style="margin-top:18px;margin-bottom:10px">
+          <div class="section-label">Performance Breakdown</div>
+          <h2 class="section-title" style="font-size:1.28rem">Category Scores</h2>
         </div>
-        """)
-    category_card = inline_html(f"""
-    <div class="card card-tall">
-      <div class="card-title">Category-wise Evaluation</div>
-      {cat_rows}
-    </div>
-    """)
+        """),
+        unsafe_allow_html=True,
+    )
+    st.markdown(_score_cards(report), unsafe_allow_html=True)
 
-    col_a, col_b = st.columns([1.05, 1], gap="medium")
+    # ---- Strengths + improvements -------------------------------------------
+    col_a, col_b = st.columns(2, gap="medium")
     with col_a:
-        st.markdown(category_card, unsafe_allow_html=True)
+        st.markdown(
+            _list_card("Strengths", "verified", report.get("strengths") or [], "list-good", material=True),
+            unsafe_allow_html=True,
+        )
     with col_b:
-        st.markdown(_list_card("Strengths", "✅", report.get("strengths") or [], "list-good"), unsafe_allow_html=True)
+        st.markdown(
+            _list_card("Areas of Improvement", "build", report.get("improvements") or [], "list-improve", material=True),
+            unsafe_allow_html=True,
+        )
 
-    col_c, col_d = st.columns(2, gap="medium")
-    with col_c:
-        st.markdown(
-            _list_card("Areas of Improvement", "🔧", report.get("improvements") or [], "list-improve"),
-            unsafe_allow_html=True,
-        )
-    with col_d:
-        st.markdown(
-            _list_card("Recommendations", "📚", report.get("recommendations") or [], "list-rec"),
-            unsafe_allow_html=True,
-        )
+    # ---- Recommended learning topics ----------------------------------------
+    st.markdown(
+        _list_card(
+            "Recommended Learning Topics",
+            "school",
+            report.get("recommendations") or [],
+            "list-rec",
+            material=True,
+        ),
+        unsafe_allow_html=True,
+    )
 
     # ---- Question-wise feedback ---------------------------------------------
     st.markdown(
@@ -291,40 +449,44 @@ def _render_report(report: dict[str, Any]) -> None:
     c1, c2, c3, c4 = st.columns(4, gap="small")
     with c1:
         st.download_button(
-            "⬇ Download Markdown",
+            "Download Markdown",
             data=markdown_report,
             file_name=f"{filename}.md",
             mime="text/markdown",
-            use_container_width=True,
+            icon=":material/download:",
+            width="stretch",
             key="download_report_md",
         )
     with c2:
         st.download_button(
-            "⬇ Download JSON",
+            "Download JSON",
             data=json_report,
             file_name=f"{filename}.json",
             mime="application/json",
-            use_container_width=True,
+            icon=":material/data_object:",
+            width="stretch",
             key="download_report_json",
         )
     with c3:
-        if st.button("🔁 Retake Interview", use_container_width=True, key="retake_interview"):
+        if st.button(
+            "Retake Interview",
+            icon=":material/replay:",
+            width="stretch",
+            key="retake_interview",
+        ):
             reset_interview_state()
             s.stage = STAGE_SELECT_ROLE
             st.rerun()
     with c4:
-        if st.button("✨ New Interview", type="primary", use_container_width=True, key="new_interview"):
+        if st.button(
+            "New Interview",
+            type="primary",
+            icon=":material/add:",
+            width="stretch",
+            key="new_interview",
+        ):
             clear_all_session()
             st.rerun()
-
-
-def _duration_seconds() -> int:
-    s = st.session_state
-    started = s.interview_started_at
-    ended = s.interview_ended_at
-    if started and ended:
-        return max(0, int(ended - started))
-    return 0
 
 
 def _render_generating() -> None:
@@ -333,16 +495,21 @@ def _render_generating() -> None:
     answered = len(s.responses or [])
     role = s.selected_role or "your target role"
     st.markdown(
-        f"""
-        <div class="loader-card">
-          <div class="loader-orb"><span></span></div>
-          <div>
-            <div class="loader-title">Aria is evaluating your interview…</div>
-            <div class="loader-sub">Reviewing {answered} answer{'s' if answered != 1 else ''} for <b>{esc(role)}</b> and building your
-            personalised report with category scores, strengths, areas to improve and question-wise feedback.</div>
-          </div>
-        </div>
-        """,
+        inline_html(
+            f"""
+            <div class="completion-wrap">
+              <div class="loader-card" style="margin-top:40px">
+                <div class="loader-orb"><span></span></div>
+                <div>
+                  <div class="loader-title">Aria is evaluating your interview…</div>
+                  <div class="loader-sub">Reviewing {answered} answer{'s' if answered != 1 else ''} for
+                  <b>{esc(role)}</b> and building your personalised report with category scores, an AI summary,
+                  strengths, areas to improve and question-wise feedback.</div>
+                </div>
+              </div>
+            </div>
+            """
+        ),
         unsafe_allow_html=True,
     )
 
@@ -359,6 +526,10 @@ def render_result_dashboard() -> None:
         st.rerun()
         return
 
+    if s.stage == STAGE_INTERVIEW_DONE:
+        render_interview_completion()
+        return
+
     if s.stage == STAGE_INTERVIEW and not s.responses:
         st.rerun()
         return
@@ -369,6 +540,9 @@ def render_result_dashboard() -> None:
             _render_error(s.final_report_error)
             return
 
+        if s.stage != STAGE_GENERATE_RESULT:
+            s.stage = STAGE_GENERATE_RESULT
+        s.report_generation_started = True
         _render_generating()
         with st.spinner("Aria is evaluating your interview and preparing your report..."):
             try:
@@ -378,6 +552,7 @@ def render_result_dashboard() -> None:
                     responses=s.responses,
                     transcript_text=s.transcript_text,
                     candidate_name=(s.resume_data or {}).get("name"),
+                    interview_config=get_interview_config(),
                 )
             except (EvaluationError, GroqServiceError) as exc:
                 s.final_report_error = str(exc)

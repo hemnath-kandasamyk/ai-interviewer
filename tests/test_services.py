@@ -118,6 +118,17 @@ class ResumeParserTests(unittest.TestCase):
         with self.assertRaises(ResumeParseError):
             extract_text_from_pdf(blank)
 
+    def test_inspect_pdf(self):
+        from services.resume_parser import ResumeParseError, inspect_pdf
+
+        info = inspect_pdf(make_sample_pdf(SAMPLE_RESUME_TEXT))
+        self.assertEqual(info["pages"], 1)
+        self.assertTrue(info["preview_png"].startswith(b"\x89PNG"))
+        with self.assertRaises(ResumeParseError):
+            inspect_pdf(b"definitely not a pdf")
+        with self.assertRaises(ResumeParseError):
+            inspect_pdf(b"")
+
     def test_heuristic_resume_data(self):
         from services.resume_parser import heuristic_resume_data
 
@@ -222,6 +233,85 @@ class HelperTests(unittest.TestCase):
         self.assertNotIn("\n", card)
         self.assertTrue(card.startswith('<div class="card'))
         self.assertEqual(card.count("<li>"), 2)
+
+    def test_interview_config_defaults_and_normalization(self):
+        from dataclasses import replace
+
+        from utils.helpers import (
+            Settings,
+            default_interview_config,
+            duration_options,
+            language_code,
+            normalize_interview_config,
+            question_count_options,
+        )
+
+        settings = Settings(
+            groq_api_key="",
+            groq_model="m",
+            groq_stt_model="stt",
+            groq_tts_model="tts",
+            groq_tts_voice="voice",
+            stt_language="en",
+            beyond_api_key="",
+            beyond_avatar_id="",
+            beyond_base_url="https://api.bey.dev",
+            question_limit=10,
+            max_duration_minutes=20,
+            resume_max_mb=5.0,
+        )
+        self.assertEqual(question_count_options(settings), [5, 10, 15])
+        self.assertEqual(duration_options(settings), [10, 20, 30, 45])
+        defaults = default_interview_config(settings)
+        self.assertEqual(
+            defaults,
+            {
+                "job_role": "Software Engineer",
+                "interview_type": "Mixed",
+                "difficulty": "Intermediate",
+                "num_questions": 10,
+                "duration_minutes": 20,
+                "language": "English",
+            },
+        )
+        custom = replace(settings, question_limit=7, max_duration_minutes=25)
+        self.assertEqual(question_count_options(custom), [5, 7, 10, 15])
+        self.assertEqual(duration_options(custom), [10, 20, 25, 30, 45])
+
+        configured = normalize_interview_config(
+            {
+                "job_role": " Python Developer ",
+                "interview_type": "HR",
+                "difficulty": "Advanced",
+                "num_questions": 15,
+                "duration_minutes": 45,
+                "language": "Tamil",
+            },
+            settings,
+        )
+        self.assertEqual(configured["job_role"], "Python Developer")
+        self.assertEqual(configured["interview_type"], "HR")
+        self.assertEqual(configured["difficulty"], "Advanced")
+        self.assertEqual(configured["num_questions"], 15)
+        self.assertEqual(configured["duration_minutes"], 45)
+        self.assertEqual(configured["language"], "Tamil")
+
+        fallback = normalize_interview_config(
+            {
+                "job_role": "   ",
+                "interview_type": "Nope",
+                "difficulty": "Guru",
+                "num_questions": "abc",
+                "duration_minutes": 99,
+                "language": "Klingon",
+            },
+            settings,
+        )
+        self.assertEqual(fallback, defaults)
+        self.assertEqual(normalize_interview_config(None, settings), defaults)
+        self.assertEqual(language_code("Tamil"), "ta")
+        self.assertEqual(language_code("English"), "en")
+        self.assertEqual(language_code(None), "en")
 
     def test_truncate_and_duration(self):
         from utils.helpers import format_duration, strip_leading_question_number, truncate_text
@@ -453,9 +543,45 @@ class BeyondServiceTests(unittest.TestCase):
         self.assertEqual(get_agent_embed_url("abc-123"), "https://bey.chat/abc-123")
         self.assertEqual(get_agent_embed_url("bad/<id>"), "https://bey.chat/badid")
 
+    def test_create_agent_payload(self):
+        from unittest.mock import patch
+
+        from services import beyond_service
+
+        captured: dict = {}
+
+        def fake_request(method, path, *, json_body=None, params=None, timeout=30):
+            captured.update({"method": method, "path": path, "body": json_body})
+            return {"id": "agent_123"}
+
+        with patch.object(beyond_service, "resolve_avatar_id", return_value="avatar_1"), patch.object(
+            beyond_service, "_request", side_effect=fake_request
+        ):
+            result = beyond_service.create_interview_agent(
+                system_prompt="Interview prompt", greeting="Hello Jane", max_session_minutes=200, language="ta"
+            )
+
+        self.assertEqual(result, {"id": "agent_123", "embed_url": "https://bey.chat/agent_123"})
+        self.assertEqual(captured["method"], "POST")
+        self.assertEqual(captured["path"], "/v1/agents")
+        body = captured["body"]
+        self.assertEqual(body["avatar_id"], "avatar_1")
+        self.assertEqual(body["system_prompt"], "Interview prompt")
+        self.assertEqual(body["greeting"], "Hello Jane")
+        self.assertEqual(body["max_session_length_minutes"], 90)
+        self.assertEqual(body["language"], "ta")
+
 
 class AppFlowTests(unittest.TestCase):
     """End-to-end UI smoke test using Streamlit's AppTest (offline demo mode)."""
+
+    @staticmethod
+    def _upload_sample(at, pdf: bytes | None = None, name: str = "resume.pdf"):
+        nonce = int(at.session_state["resume_upload_nonce"] or 0)
+        key = "resume_uploader" if nonce == 0 else f"resume_uploader_{nonce}"
+        at.file_uploader(key=key).set_value(
+            (name, pdf if pdf is not None else make_sample_pdf(SAMPLE_RESUME_TEXT), "application/pdf")
+        ).run()
 
     def test_full_interview_workflow(self):
         from streamlit.testing.v1 import AppTest
@@ -463,29 +589,99 @@ class AppFlowTests(unittest.TestCase):
         at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
         at.run()
         self.assertFalse(at.exception, msg=f"Landing page exception: {[e.message for e in at.exception]}")
+        self.assertEqual(at.session_state["stage"], "LANDING")
+        # Landing shows a prominent Start Interview action and hides the sidebar.
+        self.assertTrue(at.button(key="landing_start"))
+        self.assertFalse(at.button(key="landing_footer_start") is None)
+        self.assertFalse(any(b.key == "sidebar_clear_session" for b in at.button))
+
+        at.button(key="landing_start").click().run()
+        self.assertFalse(at.exception, msg=f"Landing start exception: {[e.message for e in at.exception]}")
         self.assertEqual(at.session_state["stage"], "UPLOAD_RESUME")
 
         # ---- Stage 1: upload a PDF resume -----------------------------------
-        pdf = make_sample_pdf(SAMPLE_RESUME_TEXT)
-        at.file_uploader(key="resume_uploader").set_value(("resume.pdf", pdf, "application/pdf")).run()
+        self._upload_sample(at)
         self.assertFalse(at.exception, msg=f"Upload exception: {[e.message for e in at.exception]}")
         self.assertIsNotNone(at.session_state["resume_data"])
         self.assertEqual(at.session_state["resume_data"]["name"], "Jane Doe")
         self.assertTrue(at.session_state["resume_demo_mode"])
+        self.assertTrue(at.session_state["resume_preview_png"], "First-page PDF preview should be generated")
+        self.assertEqual(at.session_state["resume_file_info"]["status"], "ready")
 
         at.button(key="continue_to_role").click().run()
         self.assertFalse(at.exception)
         self.assertEqual(at.session_state["stage"], "SELECT_ROLE")
 
-        # ---- Stage 2: choose role + start -----------------------------------
-        at.selectbox(key="role_select").select("Python Developer").run()
+        # ---- Stage 2: defaults, role cards, configuration, reset -------------
+        self.assertEqual(at.session_state["selected_role"], "Software Engineer")
+        self.assertEqual(at.session_state["interview_config"]["job_role"], "Software Engineer")
+        self.assertEqual(at.session_state["interview_config"]["interview_type"], "Mixed")
+        self.assertEqual(at.session_state["interview_config"]["difficulty"], "Intermediate")
+        self.assertEqual(at.session_state["interview_config"]["num_questions"], 3)
+        self.assertEqual(at.session_state["interview_config"]["duration_minutes"], 20)
+        self.assertEqual(at.session_state["interview_config"]["language"], "English")
+
+        # Pick a role card and change configuration values.
+        at.button(key="role_card_python_developer").click().run()
+        self.assertEqual(at.session_state["selected_role"], "Python Developer")
+        at.button_group(key="config_type").select("Technical").run()
+        at.button_group(key="config_difficulty").select("Advanced").run()
+        at.button_group(key="config_count").select(5).run()
+        at.button_group(key="config_language").select("Tamil").run()
+        self.assertEqual(at.session_state["interview_config"]["interview_type"], "Technical")
+        self.assertEqual(at.session_state["interview_config"]["difficulty"], "Advanced")
+        self.assertEqual(at.session_state["interview_config"]["num_questions"], 5)
+        self.assertEqual(at.session_state["interview_config"]["language"], "Tamil")
+
+        # Reset to Defaults restores EVERY config value (including the role) and keeps the resume.
+        at.button(key="reset_config_defaults").click().run()
+        self.assertFalse(at.exception, msg=f"Reset exception: {[e.message for e in at.exception]}")
+        self.assertEqual(at.session_state["selected_role"], "Software Engineer")
+        self.assertEqual(at.session_state["interview_config"]["job_role"], "Software Engineer")
+        self.assertEqual(at.session_state["interview_config"]["interview_type"], "Mixed")
+        self.assertEqual(at.session_state["interview_config"]["difficulty"], "Intermediate")
+        self.assertEqual(at.session_state["interview_config"]["num_questions"], 3)
+        self.assertEqual(at.session_state["interview_config"]["duration_minutes"], 20)
+        self.assertEqual(at.session_state["interview_config"]["language"], "English")
+        self.assertIsNotNone(at.session_state["resume_data"], "Resume must survive a config reset")
+        self.assertEqual(at.session_state["config_count"], 3)
+        self.assertEqual(at.session_state["config_language"], "English")
+
+        # Role search filters the 12 role cards.
+        at.text_input(key="role_search").set_value("data").run()
+        labels = [b.label for b in at.button if str(getattr(b, "key", "")).startswith("role_card_")]
+        self.assertTrue(labels)
+        self.assertTrue(all(any(token in label.lower() for token in ("data", "database")) for label in labels), labels)
+        self.assertNotIn("Software Engineer", labels)
+        at.text_input(key="role_search").set_value("").run()
+
+        # Custom role: blank is rejected, valid input selects it, clear selection removes it.
+        at.text_input(key="custom_role_input").set_value("   ").run()
+        at.button(key="use_custom_role").click().run()
+        self.assertFalse(at.exception)
+        self.assertEqual(at.session_state["stage"], "SELECT_ROLE")
+        self.assertEqual(at.session_state["selected_role"], "Software Engineer")
+        self.assertTrue(at.session_state["role_error"])
+        self.assertTrue(any("role" in e.value.lower() for e in at.error))
+
+        at.text_input(key="custom_role_input").set_value("Cloud Architect").run()
+        at.button(key="use_custom_role").click().run()
+        self.assertEqual(at.session_state["selected_role"], "Cloud Architect")
+        self.assertEqual(at.session_state["interview_config"]["job_role"], "Cloud Architect")
+
+        at.button(key="clear_role_selection").click().run()
+        self.assertIsNone(at.session_state["selected_role"])
+        at.button(key="role_card_python_developer").click().run()
+        self.assertEqual(at.session_state["selected_role"], "Python Developer")
+
+        # ---- Start interview + consent gate ----------------------------------
         at.button(key="start_interview").click().run()
         self.assertFalse(at.exception, msg=f"Start exception: {[e.message for e in at.exception]}")
         self.assertEqual(at.session_state["stage"], "INTERVIEW")
         self.assertEqual(at.session_state["selected_role"], "Python Developer")
         self.assertFalse(at.session_state["consent_given"])
+        self.assertTrue(at.button(key="sidebar_clear_session"), "Sidebar should still be visible on the consent gate")
 
-        # ---- Consent gate ----------------------------------------------------
         at.checkbox(key="consent_checkbox").check().run()
         at.button(key="begin_interview").click().run()
         self.assertFalse(at.exception, msg=f"Consent exception: {[e.message for e in at.exception]}")
@@ -493,6 +689,42 @@ class AppFlowTests(unittest.TestCase):
         self.assertEqual(at.session_state["interview_status"], "in_progress")
         self.assertEqual(len(at.session_state["questions"]), 3)
         self.assertTrue(at.session_state["interview_demo_mode"])
+
+        # ---- Full-screen room controls ---------------------------------------
+        qid = at.session_state["current_question"]["id"]
+        for key in ("room_mic_toggle", "room_camera_toggle", "room_captions_toggle", f"end_{qid}"):
+            self.assertTrue(at.button(key=key), f"Missing room control: {key}")
+        self.assertFalse(any(b.key == "sidebar_clear_session" for b in at.button), "Sidebar must be hidden in the room")
+
+        # Captions toggle shows the captions box with the current question.
+        at.button(key="room_captions_toggle").click().run()
+        self.assertTrue(at.session_state["captions_on"])
+        self.assertTrue(any("captions-box" in m.value for m in at.markdown))
+        at.button(key="room_captions_toggle").click().run()
+        self.assertFalse(at.session_state["captions_on"])
+
+        # Camera toggle flips the preview state.
+        at.button(key="room_camera_toggle").click().run()
+        self.assertFalse(at.session_state["camera_on"])
+        at.button(key="room_camera_toggle").click().run()
+        self.assertTrue(at.session_state["camera_on"])
+
+        # Mic mute hides the recorder; unmuting restores it.
+        at.button(key="room_mic_toggle").click().run()
+        self.assertTrue(at.session_state["mic_muted"])
+        self.assertFalse(any(u.key == f"answer_audio_{qid}" for u in at.get("audio_input")))
+        at.button(key="room_mic_toggle").click().run()
+        self.assertFalse(at.session_state["mic_muted"])
+        self.assertTrue(any(u.key == f"answer_audio_{qid}" for u in at.get("audio_input")))
+
+        # End interview asks for confirmation; cancel returns to the room.
+        at.button(key=f"end_{qid}").click().run()
+        self.assertTrue(at.session_state["confirm_end"])
+        self.assertTrue(at.button(key="confirm_end_yes"))
+        self.assertTrue(at.button(key="confirm_end_no"))
+        at.button(key="confirm_end_no").click().run()
+        self.assertFalse(at.session_state["confirm_end"])
+        self.assertEqual(at.session_state["stage"], "INTERVIEW")
 
         # ---- Answer all 3 questions with typed answers -----------------------
         detailed_answers = [
@@ -513,25 +745,74 @@ class AppFlowTests(unittest.TestCase):
             self.assertFalse(at.exception, msg=f"Answer {i + 1} exception: {[e.message for e in at.exception]}")
             self.assertEqual(len(at.session_state["responses"]), i + 1)
 
-        # After the 3rd answer the interview finishes and evaluation runs automatically
-        self.assertEqual(at.session_state["stage"], "COMPLETED")
+        # After the 3rd answer the interview finishes on the completion screen (no auto-evaluation yet).
+        self.assertEqual(at.session_state["stage"], "INTERVIEW_DONE")
         self.assertEqual(at.session_state["interview_status"], "completed")
+        self.assertIsNone(at.session_state["final_report"])
+        self.assertFalse(at.session_state["report_generation_started"])
+        self.assertTrue(at.button(key="generate_report_btn"))
+        self.assertFalse(at.button(key="generate_report_btn").disabled)
+        self.assertIsNotNone(at.session_state["interview_started_at"])
+        self.assertIsNotNone(at.session_state["interview_ended_at"])
+
+        # Duplicate generation is prevented: once started, the button is disabled.
+        at.session_state["report_generation_started"] = True
+        at.run()
+        self.assertTrue(at.button(key="generate_report_btn").disabled)
+        at.session_state["report_generation_started"] = False
+        at.run()
+
+        # ---- Generate the report ---------------------------------------------
+        at.button(key="generate_report_btn").click().run()
+        self.assertFalse(at.exception, msg=f"Report exception: {[e.message for e in at.exception]}")
+        self.assertEqual(at.session_state["stage"], "COMPLETED")
         report = at.session_state["final_report"]
         self.assertIsNotNone(report)
         self.assertEqual(report["metadata"]["role"], "Python Developer")
         self.assertEqual(report["metadata"]["num_questions"], 3)
+        self.assertTrue(report["summary"])
+        self.assertEqual(report["metadata"]["interview_type"], "Mixed")
+        self.assertEqual(report["metadata"]["difficulty"], "Intermediate")
         self.assertEqual(len(report["question_feedback"]), 3)
         for key in ("overall_score", "technical_knowledge", "answer_relevance", "problem_solving", "communication", "resume_knowledge"):
             self.assertGreaterEqual(report[key], 0)
             self.assertLessEqual(report[key], 100)
-        self.assertEqual(report["overall_score"], at.session_state["final_report"]["overall_score"])
+        self.assertTrue(any("Final AI Summary" in m.value for m in at.markdown))
+        self.assertTrue(any("Recommended Learning Topics" in m.value for m in at.markdown))
+        self.assertTrue(at.button(key="retake_interview"))
+        self.assertTrue(at.button(key="new_interview"))
 
         # ---- Clear session from the sidebar ----------------------------------
         at.button(key="sidebar_clear_session").click().run()
         self.assertFalse(at.exception)
-        self.assertEqual(at.session_state["stage"], "UPLOAD_RESUME")
+        self.assertEqual(at.session_state["stage"], "LANDING")
         self.assertIsNone(at.session_state["resume_data"])
         self.assertIsNone(at.session_state["final_report"])
+
+    def test_resume_replace_and_remove(self):
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
+        at.run()
+        at.button(key="landing_start").click().run()
+        self._upload_sample(at)
+        self.assertIsNotNone(at.session_state["resume_data"])
+
+        # Remove clears the resume, increments the uploader nonce and keeps the flow on upload.
+        at.button(key="remove_resume").click().run()
+        self.assertFalse(at.exception)
+        self.assertEqual(at.session_state["stage"], "UPLOAD_RESUME")
+        self.assertIsNone(at.session_state["resume_data"])
+        self.assertIsNone(at.session_state["resume_file_info"])
+        self.assertEqual(at.session_state["resume_upload_nonce"], 1)
+        self.assertTrue(at.file_uploader(key="resume_uploader_1"))
+        self.assertTrue(at.button(key="continue_to_role").disabled)
+
+        # Continue is locked until a valid PDF is uploaded again.
+        self._upload_sample(at, name="resume_v2.pdf")
+        self.assertIsNotNone(at.session_state["resume_data"])
+        self.assertFalse(at.button(key="continue_to_role").disabled)
+        self.assertEqual(at.session_state["resume_file_info"]["name"], "resume_v2.pdf")
 
     def test_clear_session_deletes_disposable_avatar_agent(self):
         from unittest.mock import patch
@@ -540,6 +821,7 @@ class AppFlowTests(unittest.TestCase):
 
         at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
         at.run()
+        at.button(key="landing_start").click().run()
         at.session_state["avatar_agent_id"] = "agent_demo_123"
         at.session_state["avatar_embed_url"] = "https://bey.chat/agent_demo_123"
         with patch("services.beyond_service.delete_agent", return_value=True) as mocked_delete:
@@ -548,32 +830,67 @@ class AppFlowTests(unittest.TestCase):
             mocked_delete.assert_called_once_with("agent_demo_123")
         self.assertIsNone(at.session_state["avatar_agent_id"])
         self.assertIsNone(at.session_state["avatar_embed_url"])
-        self.assertEqual(at.session_state["stage"], "UPLOAD_RESUME")
+        self.assertEqual(at.session_state["stage"], "LANDING")
 
     def test_invalid_non_pdf_upload_rejected(self):
         from streamlit.testing.v1 import AppTest
 
         at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
         at.run()
-        at.file_uploader(key="resume_uploader").set_value(("resume.pdf", b"this is not a real pdf", "application/pdf")).run()
+        at.button(key="landing_start").click().run()
+        self._upload_sample(at, pdf=b"this is not a real pdf")
         self.assertFalse(at.exception)
         self.assertIsNone(at.session_state["resume_data"])
+        self.assertEqual(at.session_state["resume_file_info"]["status"], "error")
         self.assertTrue(any("not a valid PDF" in e.value for e in at.error))
+        self.assertTrue(at.button(key="continue_to_role").disabled)
 
     def test_empty_role_custom_is_rejected(self):
         from streamlit.testing.v1 import AppTest
 
         at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
         at.run()
-        pdf = make_sample_pdf(SAMPLE_RESUME_TEXT)
-        at.file_uploader(key="resume_uploader").set_value(("resume.pdf", pdf, "application/pdf")).run()
+        at.button(key="landing_start").click().run()
+        self._upload_sample(at)
         at.button(key="continue_to_role").click().run()
-        at.selectbox(key="role_select").select("Other (enter custom role)").run()
         at.text_input(key="custom_role_input").set_value("   ").run()
-        at.button(key="start_interview").click().run()
+        at.button(key="use_custom_role").click().run()
         self.assertFalse(at.exception)
         self.assertEqual(at.session_state["stage"], "SELECT_ROLE")
+        self.assertEqual(at.session_state["selected_role"], "Software Engineer")
         self.assertTrue(any(e.value for e in at.error))
+
+    def test_end_interview_early_goes_to_completion(self):
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
+        at.run()
+        at.button(key="landing_start").click().run()
+        self._upload_sample(at)
+        at.button(key="continue_to_role").click().run()
+        at.button(key="start_interview").click().run()
+        at.checkbox(key="consent_checkbox").check().run()
+        at.button(key="begin_interview").click().run()
+        qid = at.session_state["current_question"]["id"]
+
+        # Ending with zero answers is blocked on the confirmation overlay.
+        at.button(key=f"end_{qid}").click().run()
+        self.assertTrue(at.session_state["confirm_end"])
+        self.assertTrue(at.button(key="confirm_end_yes").disabled)
+        at.button(key="confirm_end_no").click().run()
+
+        at.text_area(key=f"answer_text_{qid}").set_value(
+            "First, I am a Python developer. For example, I built a REST API using Python and SQL that served 5000 users."
+        ).run()
+        at.button(key=f"submit_{qid}").click().run()
+        self.assertEqual(len(at.session_state["responses"]), 1)
+        next_qid = at.session_state["current_question"]["id"]
+        at.button(key=f"end_{next_qid}").click().run()
+        at.button(key="confirm_end_yes").click().run()
+        self.assertFalse(at.exception)
+        self.assertEqual(at.session_state["stage"], "INTERVIEW_DONE")
+        self.assertEqual(at.session_state["interview_status"], "completed")
+        self.assertTrue(at.button(key="generate_report_btn"))
 
 
 if __name__ == "__main__":

@@ -21,26 +21,32 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = PROJECT_ROOT / "assets" / "images"
 
 # ---------------------------------------------------------------------------
-# Application stages (see PRD section 10)
+# Application stages
 # ---------------------------------------------------------------------------
+STAGE_LANDING = "LANDING"
 STAGE_UPLOAD_RESUME = "UPLOAD_RESUME"
 STAGE_SELECT_ROLE = "SELECT_ROLE"
 STAGE_INTERVIEW = "INTERVIEW"
+STAGE_INTERVIEW_DONE = "INTERVIEW_DONE"
 STAGE_GENERATE_RESULT = "GENERATE_RESULT"
 STAGE_COMPLETED = "COMPLETED"
 
 STAGES = [
+    STAGE_LANDING,
     STAGE_UPLOAD_RESUME,
     STAGE_SELECT_ROLE,
     STAGE_INTERVIEW,
+    STAGE_INTERVIEW_DONE,
     STAGE_GENERATE_RESULT,
     STAGE_COMPLETED,
 ]
 
 STAGE_LABELS = {
+    STAGE_LANDING: "Welcome",
     STAGE_UPLOAD_RESUME: "Resume Upload",
     STAGE_SELECT_ROLE: "Role Selection",
     STAGE_INTERVIEW: "AI Interview",
+    STAGE_INTERVIEW_DONE: "Interview Complete",
     STAGE_GENERATE_RESULT: "Evaluating",
     STAGE_COMPLETED: "Interview Result",
 }
@@ -56,17 +62,62 @@ STATUS_COMPLETED = "completed"
 STATUS_GENERATING = "generating_result"
 STATUS_FAILED = "failed"
 
-# Example roles suggested in the PRD
+# ---------------------------------------------------------------------------
+# Role catalogue & interview configuration
+# ---------------------------------------------------------------------------
+DEFAULT_ROLE = "Software Engineer"
+
 ROLE_OPTIONS = [
-    "Java Developer",
     "Python Developer",
+    "Java Developer",
     "Full Stack Developer",
     "Frontend Developer",
     "Backend Developer",
-    "AI/ML Engineer",
     "Data Analyst",
+    "Data Scientist",
+    "Machine Learning Engineer",
+    "AI Engineer",
     "Software Engineer",
+    "DevOps Engineer",
+    "Database Developer",
 ]
+
+# Short descriptions + Material Symbols icon names for the role cards.
+ROLE_CATALOG: dict[str, dict[str, str]] = {
+    "Python Developer": {"icon": "code", "blurb": "Python, APIs, automation and backend services."},
+    "Java Developer": {"icon": "coffee", "blurb": "JVM, Spring, object-oriented services and systems."},
+    "Full Stack Developer": {"icon": "layers", "blurb": "Frontend, APIs, databases and end-to-end delivery."},
+    "Frontend Developer": {"icon": "web", "blurb": "React, UI engineering, accessibility and performance."},
+    "Backend Developer": {"icon": "dns", "blurb": "APIs, databases, scalability and system design."},
+    "Data Analyst": {"icon": "query_stats", "blurb": "SQL, dashboards, statistics and business insights."},
+    "Data Scientist": {"icon": "science", "blurb": "Statistics, experimentation, ML and data storytelling."},
+    "Machine Learning Engineer": {"icon": "model_training", "blurb": "ML pipelines, model training, evaluation and MLOps."},
+    "AI Engineer": {"icon": "smart_toy", "blurb": "LLM applications, RAG, agents and AI integration."},
+    "Software Engineer": {"icon": "terminal", "blurb": "Algorithms, system design, debugging and clean code."},
+    "DevOps Engineer": {"icon": "cloud", "blurb": "CI/CD, cloud infrastructure, containers and reliability."},
+    "Database Developer": {"icon": "storage", "blurb": "SQL, schema design, indexing, tuning and data integrity."},
+}
+
+INTERVIEW_TYPES = ["Technical", "HR", "Behavioral", "Mixed"]
+DIFFICULTY_LEVELS = ["Beginner", "Intermediate", "Advanced"]
+LANGUAGE_OPTIONS = ["English", "Tamil"]
+LANGUAGE_CODES = {"English": "en", "Tamil": "ta"}
+
+DEFAULT_INTERVIEW_TYPE = "Mixed"
+DEFAULT_DIFFICULTY = "Intermediate"
+DEFAULT_LANGUAGE = "English"
+
+QUESTION_COUNT_OPTIONS = [5, 10, 15]
+DURATION_OPTIONS = [10, 20, 30, 45]
+
+# Streamlit widget keys that mirror the interview_config dict.
+CONFIG_WIDGET_KEYS: dict[str, str] = {
+    "config_type": "interview_type",
+    "config_difficulty": "difficulty",
+    "config_count": "num_questions",
+    "config_duration": "duration_minutes",
+    "config_language": "language",
+}
 
 CUSTOM_ROLE_OPTION = "Other (enter custom role)"
 
@@ -154,20 +205,120 @@ def get_settings() -> Settings:
     )
 
 
+def role_slug(role: str) -> str:
+    """Stable slug used for role-card widget keys and CSS classes."""
+    return re.sub(r"[^a-z0-9]+", "_", (role or "role").strip().lower()).strip("_") or "role"
+
+
+def role_meta(role: str | None) -> dict[str, str]:
+    """Return the icon/blurb metadata for a role (generic values for custom roles)."""
+    if role and role in ROLE_CATALOG:
+        return ROLE_CATALOG[role]
+    return {"icon": "work", "blurb": "Custom role — questions tailored to this position."}
+
+
+def question_count_options(settings: Settings | None = None) -> list[int]:
+    """Allowed question counts, always including the configured environment default."""
+    settings = settings or get_settings()
+    options = list(QUESTION_COUNT_OPTIONS)
+    if settings.question_limit not in options:
+        options.append(settings.question_limit)
+    return sorted(options)
+
+
+def duration_options(settings: Settings | None = None) -> list[int]:
+    """Allowed interview durations, always including the configured environment default."""
+    settings = settings or get_settings()
+    options = list(DURATION_OPTIONS)
+    if settings.max_duration_minutes not in options:
+        options.append(settings.max_duration_minutes)
+    return sorted(options)
+
+
+def default_interview_config(settings: Settings | None = None) -> dict[str, Any]:
+    """Original default interview configuration (also used by Reset to Defaults)."""
+    settings = settings or get_settings()
+    return {
+        "job_role": DEFAULT_ROLE,
+        "interview_type": DEFAULT_INTERVIEW_TYPE,
+        "difficulty": DEFAULT_DIFFICULTY,
+        "num_questions": settings.question_limit,
+        "duration_minutes": settings.max_duration_minutes,
+        "language": DEFAULT_LANGUAGE,
+    }
+
+
+def normalize_interview_config(config: dict[str, Any] | None, settings: Settings | None = None) -> dict[str, Any]:
+    """Merge a stored config with defaults and coerce every value into a valid option."""
+    settings = settings or get_settings()
+    defaults = default_interview_config(settings)
+    raw = config if isinstance(config, dict) else {}
+
+    interview_type = raw.get("interview_type")
+    if interview_type not in INTERVIEW_TYPES:
+        interview_type = defaults["interview_type"]
+
+    difficulty = raw.get("difficulty")
+    if difficulty not in DIFFICULTY_LEVELS:
+        difficulty = defaults["difficulty"]
+
+    language = raw.get("language")
+    if language not in LANGUAGE_OPTIONS:
+        language = defaults["language"]
+
+    count_options = question_count_options(settings)
+    try:
+        num_questions = int(raw.get("num_questions", defaults["num_questions"]))
+    except (TypeError, ValueError):
+        num_questions = defaults["num_questions"]
+    if num_questions not in count_options:
+        num_questions = defaults["num_questions"]
+
+    duration_values = duration_options(settings)
+    try:
+        duration_minutes = int(raw.get("duration_minutes", defaults["duration_minutes"]))
+    except (TypeError, ValueError):
+        duration_minutes = defaults["duration_minutes"]
+    if duration_minutes not in duration_values:
+        duration_minutes = defaults["duration_minutes"]
+
+    job_role = str(raw.get("job_role") or "").strip() or defaults["job_role"]
+
+    return {
+        "job_role": job_role,
+        "interview_type": interview_type,
+        "difficulty": difficulty,
+        "num_questions": num_questions,
+        "duration_minutes": duration_minutes,
+        "language": language,
+    }
+
+
+def language_code(language: str | None) -> str:
+    """Map a configured language label to its ISO-639-1 code."""
+    return LANGUAGE_CODES.get(language or DEFAULT_LANGUAGE, "en")
+
+
 # ---------------------------------------------------------------------------
 # Session state
 # ---------------------------------------------------------------------------
 _SESSION_DEFAULTS: dict[str, Any] = {
     # Navigation
-    "stage": STAGE_UPLOAD_RESUME,
+    "stage": STAGE_LANDING,
     # Stage 1: resume
     "resume_data": None,
     "resume_text": None,
     "resume_file_hash": None,
+    "resume_file_info": None,
+    "resume_preview_png": None,
+    "resume_upload_nonce": 0,
     "resume_analysis_error": None,
     "resume_demo_mode": False,
-    # Stage 2: role
-    "selected_role": None,
+    # Stage 2: role + interview configuration
+    "selected_role": DEFAULT_ROLE,
+    "interview_config": None,
+    "role_error": None,
+    "config_notice": None,
     # Stage 3: interview
     "interview_id": None,
     "interview_mode": MODE_GUIDED,
@@ -190,15 +341,20 @@ _SESSION_DEFAULTS: dict[str, Any] = {
     "interview_error": None,
     "pending_lead_in": "",
     "transcript_text": "",
+    # Room controls
+    "mic_muted": False,
+    "camera_on": True,
+    "captions_on": False,
     # Beyond Presence avatar state
     "avatar_agent_id": None,
     "avatar_embed_url": None,
     "avatar_error": None,
     "avatar_conversation_id": None,
-    # Stage 4: result
+    # Stage 4: completion + result
     "final_report": None,
     "final_report_error": None,
     "report_demo_mode": False,
+    "report_generation_started": False,
 }
 
 # Keys cleared when starting a fresh interview attempt (resume + role are kept)
@@ -231,14 +387,95 @@ _INTERVIEW_RESET_KEYS = [
     "final_report",
     "final_report_error",
     "report_demo_mode",
+    "report_generation_started",
+    "mic_muted",
+    "camera_on",
+    "captions_on",
 ]
 
 
 def init_session_state() -> None:
-    """Populate all required session-state variables with defaults (PRD section 10)."""
+    """Populate all required session-state variables with defaults."""
+    settings = get_settings()
     for key, value in _SESSION_DEFAULTS.items():
         if key not in st.session_state:
-            st.session_state[key] = value.copy() if isinstance(value, (dict, list)) else value
+            if isinstance(value, dict):
+                st.session_state[key] = value.copy()
+            elif isinstance(value, list):
+                st.session_state[key] = value.copy()
+            else:
+                st.session_state[key] = value
+
+    if not isinstance(st.session_state.get("interview_config"), dict):
+        st.session_state["interview_config"] = default_interview_config(settings)
+    else:
+        st.session_state["interview_config"] = normalize_interview_config(st.session_state["interview_config"], settings)
+
+    # Widget keys mirror the config so segmented controls start on the defaults.
+    for widget_key, field in CONFIG_WIDGET_KEYS.items():
+        if widget_key not in st.session_state:
+            st.session_state[widget_key] = st.session_state["interview_config"][field]
+
+
+def get_interview_config() -> dict[str, Any]:
+    """Return the current normalized interview configuration from session state."""
+    settings = get_settings()
+    config = normalize_interview_config(st.session_state.get("interview_config"), settings)
+    role = st.session_state.get("selected_role")
+    if role:
+        config["job_role"] = str(role).strip()
+    return config
+
+
+def sync_config_from_widgets() -> dict[str, Any]:
+    """Copy the configuration widgets into ``interview_config`` and return it."""
+    settings = get_settings()
+    current = normalize_interview_config(st.session_state.get("interview_config"), settings)
+    raw: dict[str, Any] = dict(current)
+    for widget_key, field in CONFIG_WIDGET_KEYS.items():
+        value = st.session_state.get(widget_key)
+        if value is not None:
+            raw[field] = value
+    config = normalize_interview_config(raw, settings)
+    role = st.session_state.get("selected_role")
+    config["job_role"] = str(role).strip() if role else ""
+    st.session_state["interview_config"] = config
+    return config
+
+
+def reset_interview_config() -> dict[str, Any]:
+    """Restore every configuration value (including job role) to its original default.
+
+    Only the interview configuration is touched — the uploaded resume stays intact.
+    Designed to be used as a Streamlit ``on_click`` callback.
+    """
+    settings = get_settings()
+    defaults = default_interview_config(settings)
+    st.session_state["interview_config"] = defaults.copy()
+    st.session_state["selected_role"] = defaults["job_role"]
+    for widget_key, field in CONFIG_WIDGET_KEYS.items():
+        st.session_state[widget_key] = defaults[field]
+    # Clear role-entry UI state so it reflects the restored default role.
+    if "custom_role_input" in st.session_state:
+        st.session_state["custom_role_input"] = ""
+    if "role_search" in st.session_state:
+        st.session_state["role_search"] = ""
+    st.session_state["role_error"] = None
+    st.session_state["config_notice"] = True
+    return defaults
+
+
+def format_file_size(size_bytes: int | float | None) -> str:
+    """Human-readable file size for uploaded resume metadata."""
+    try:
+        size = float(size_bytes or 0)
+    except (TypeError, ValueError):
+        size = 0.0
+    if size < 1024:
+        return f"{int(size)} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / (1024 * 1024):.2f} MB"
 
 
 def cleanup_avatar_agent() -> None:
